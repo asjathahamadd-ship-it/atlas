@@ -111,24 +111,47 @@ class Brain(
 
     private fun clean(s: String) = s.replace("**", "").replace("__", "").replace(Regex("^#+\\s*", RegexOption.MULTILINE), "").trim()
 
-    /** On overload, switch model immediately instead of waiting. */
+    /**
+     * Self-healing request:
+     *  - overloaded (429/5xx)  -> switch model immediately
+     *  - rejected (400)        -> drop the speed setting, then drop old history, and retry
+     */
     private suspend fun call(decl: JSONArray): JSONObject {
         val models = listOf(model().trim(), fallback().trim()).distinct()
         var last: Exception? = null
-        for (round in 0 until 2) {
+        var badRequests = 0
+        var round = 0
+        while (round < 2) {
+            var retryRound = false
             for (m in models) {
                 try {
                     return callOnce(decl, m)
                 } catch (e: Busy) {
                     last = e
+                } catch (e: BadRequest) {
+                    last = e
+                    badRequests++
+                    when {
+                        thinkingOffSupported -> thinkingOffSupported = false
+                        badRequests <= 2 && history.indexOfLast { isUserText(it) } > 0 -> {
+                            val i = history.indexOfLast { isUserText(it) }.coerceAtLeast(0)
+                            val keep = history.subList(i, history.size).toList()
+                            history.clear(); history += keep
+                        }
+                        else -> throw Exception("Google rejected the request: ${e.message}")
+                    }
+                    retryRound = true
+                    break
                 }
             }
-            delay(1200)
+            if (!retryRound) { round++; delay(1200) }
         }
         throw Exception("Google's AI is very busy right now. Please try again in a minute.", last)
     }
 
-    /** Thinking makes answers slow; turn it off unless a model refuses that setting. */
+    private class BadRequest(msg: String) : Exception(msg)
+
+    /** Thinking makes answers slow; turn it off unless the model refuses that setting. */
     private var thinkingOffSupported = true
 
     private class Busy(msg: String) : Exception(msg)
@@ -155,9 +178,21 @@ class Brain(
             val stream = if (code in 200..299) con.inputStream else con.errorStream
             val txt = stream?.bufferedReader()?.use { it.readText() } ?: ""
             if (code == 429 || code >= 500) throw Busy("busy $code")
-            if (code == 400 && thinkingOffSupported && txt.contains("thinking", ignoreCase = true)) {
-                thinkingOffSupported = false
-                throw Busy("thinking setting not supported")
+            if (code == 400) {
+                val detail = try {
+                    val err = JSONObject(txt).getJSONObject("error")
+                    val sb = StringBuilder(err.optString("message"))
+                    val det = err.optJSONArray("details")
+                    if (det != null) for (i in 0 until det.length()) {
+                        val fv = det.getJSONObject(i).optJSONArray("fieldViolations") ?: continue
+                        for (k in 0 until fv.length()) {
+                            val v = fv.getJSONObject(k)
+                            sb.append(" [").append(v.optString("field")).append(": ").append(v.optString("description")).append("]")
+                        }
+                    }
+                    sb.toString()
+                } catch (e: Exception) { txt.take(300) }
+                if (!detail.contains("API key", ignoreCase = true)) throw BadRequest(detail)
             }
             if (code !in 200..299) {
                 val m = try { JSONObject(txt).getJSONObject("error").optString("message") } catch (e: Exception) { txt.take(200) }

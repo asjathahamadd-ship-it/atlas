@@ -450,11 +450,16 @@ class MainActivity : AppCompatActivity() {
      * Instant path: short, clear commands run directly on the phone without asking the AI.
      * Returns null when the AI is needed.
      */
+    private var lastQuickTool = ""
+
     private suspend fun quick(t: String): String? {
         val s = t.lowercase(Locale.US).trim().trimEnd('.', '!', '?')
         if (s.split(" ").size > 6) return null
         fun has(vararg w: String) = w.any { s.contains(it) }
+        val prev = lastQuickTool
         val (tool, args) = when {
+            prev == "flashlight" && s in setOf("off", "on", "turn off", "turn on", "turn it off", "turn it on") ->
+                "flashlight" to JSONObject().put("on", !s.contains("off"))
             has("battery", "status", "temperature", "how much ram") -> "device_status" to JSONObject()
             has("torch", "flashlight", "flash light") -> "flashlight" to JSONObject().put("on", !has("off"))
             has("backup", "back up") && has("contact") -> "backup_contacts" to JSONObject()
@@ -467,6 +472,7 @@ class MainActivity : AppCompatActivity() {
                 "open_app" to JSONObject().put("name", s.substringAfter(' '))
             else -> return null
         }
+        lastQuickTool = tool
         val r = tools.run(tool, args)
         // if the app wasn't found etc., let the AI handle it instead
         if (!r.optBoolean("ok", true) && tool == "open_app") return null
