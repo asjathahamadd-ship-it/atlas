@@ -1,0 +1,62 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+
+android {
+    namespace = "com.asjath.atlas"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.asjath.atlas"
+        minSdk = 30
+        targetSdk = 35
+        versionCode = buildNumber
+        versionName = "1.$buildNumber"
+    }
+
+    signingConfigs {
+        create("atlas") {
+            storeFile = rootProject.file("keystore/atlas.jks")
+            storePassword = "atlas123"
+            keyAlias = "atlas"
+            keyPassword = "atlas123"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("atlas")
+        }
+        debug {
+            signingConfig = signingConfigs.getByName("atlas")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        viewBinding = true
+    }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.google.android.material:material:1.12.0")
+}

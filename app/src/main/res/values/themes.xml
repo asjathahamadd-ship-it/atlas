@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.Atlas" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/cyan</item>
+        <item name="colorOnPrimary">@color/bg</item>
+        <item name="colorSecondary">@color/amber</item>
+        <item name="colorSurface">@color/panel</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+</resources>

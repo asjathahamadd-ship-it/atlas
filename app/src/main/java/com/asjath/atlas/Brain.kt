@@ -1,0 +1,147 @@
+package com.asjath.atlas
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * The AI brain. Sends what you say to Google Gemini together with the list of
+ * phone tools; Gemini decides which tools to run, Atlas runs them on the phone,
+ * and Gemini turns the results into a short reply.
+ */
+class Brain(
+    private val apiKey: () -> String,
+    private val model: () -> String,
+    private val userName: () -> String,
+) {
+    private val history = mutableListOf<JSONObject>()
+
+    fun reset() = history.clear()
+
+    private fun systemPrompt(): String {
+        val now = SimpleDateFormat("EEEE d MMMM yyyy, HH:mm (zzzz)", Locale.ENGLISH).format(Date())
+        val who = userName().ifBlank { "the user" }
+        return """
+            You are ATLAS, a confident, witty personal AI assistant living on $who's Android phone — think of a
+            film-style genius-billionaire's AI butler. You manage the phone: storage, photos, backups, contacts,
+            apps, alarms, calls, messages, settings, and you can also answer any question or write anything.
+            Current date/time: $now.
+            Rules:
+            - When the user asks you to DO something, call the right tool(s) instead of explaining how.
+              You can call several tools in a row (e.g. backup_contacts then share_file to drive).
+            - Destructive tools (delete, organize, call) show the user a confirmation dialog themselves — just call them.
+            - If a tool says a permission is missing, tell the user exactly what to switch on.
+            - When asked to "make"/"write" a document, list, letter, plan etc., write it fully and save it with create_note.
+            - Keep spoken replies short: 1–3 sentences, plain text, no markdown, no emojis. Longer only for written content.
+            - Reply in the same language the user used. You may call the user "${userName().ifBlank { "boss" }}".
+        """.trimIndent()
+    }
+
+    suspend fun ask(text: String, tools: Tools, onStep: (String) -> Unit): String {
+        val start = history.size
+        history += JSONObject().put("role", "user")
+            .put("parts", JSONArray().put(JSONObject().put("text", text)))
+        try {
+            repeat(10) {
+                val resp = call(tools.declarations())
+                val cand = resp.optJSONArray("candidates")?.optJSONObject(0)
+                val content = cand?.optJSONObject("content")
+                if (content == null) {
+                    val reason = cand?.optString("finishReason")
+                        ?: resp.optJSONObject("promptFeedback")?.optString("blockReason") ?: "no answer"
+                    rollback(start)
+                    return "I couldn't answer that ($reason)."
+                }
+                if (!content.has("role")) content.put("role", "model")
+                val parts = content.optJSONArray("parts") ?: JSONArray()
+                history += content
+
+                val reply = StringBuilder()
+                val results = JSONArray()
+                for (i in 0 until parts.length()) {
+                    val p = parts.getJSONObject(i)
+                    if (p.optBoolean("thought", false)) continue
+                    if (p.has("text")) reply.append(p.getString("text"))
+                    val fc = p.optJSONObject("functionCall") ?: continue
+                    val name = fc.optString("name")
+                    onStep(name)
+                    val result = tools.run(name, fc.optJSONObject("args") ?: JSONObject())
+                    val fr = JSONObject().put("name", name).put("response", result)
+                    if (fc.has("id")) fr.put("id", fc.getString("id"))
+                    results.put(JSONObject().put("functionResponse", fr))
+                }
+                if (results.length() == 0) {
+                    trim()
+                    return clean(reply.toString()).ifBlank { "Done." }
+                }
+                history += JSONObject().put("role", "user").put("parts", results)
+            }
+            trim()
+            return "Done — that took a lot of steps."
+        } catch (e: Exception) {
+            rollback(start)
+            throw e
+        }
+    }
+
+    private fun rollback(to: Int) {
+        while (history.size > to) history.removeAt(history.size - 1)
+    }
+
+    /** Keep the conversation short, always starting at a plain user message. */
+    private fun trim() {
+        if (history.size <= 30) return
+        while (history.size > 20) history.removeAt(0)
+        while (history.isNotEmpty() && !isUserText(history[0])) history.removeAt(0)
+    }
+
+    private fun isUserText(o: JSONObject): Boolean {
+        if (o.optString("role") != "user") return false
+        val p = o.optJSONArray("parts")?.optJSONObject(0) ?: return false
+        return p.has("text")
+    }
+
+    private fun clean(s: String) = s.replace("**", "").replace("__", "").replace(Regex("^#+\\s*", RegexOption.MULTILINE), "").trim()
+
+    private suspend fun call(decl: JSONArray): JSONObject = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
+            .put("contents", JSONArray(history))
+            .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decl)))
+
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${model().trim()}:generateContent")
+        val con = url.openConnection() as HttpURLConnection
+        try {
+            con.requestMethod = "POST"
+            con.connectTimeout = 20_000
+            con.readTimeout = 90_000
+            con.doOutput = true
+            con.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            con.setRequestProperty("x-goog-api-key", apiKey().trim())
+            con.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = con.responseCode
+            val stream = if (code in 200..299) con.inputStream else con.errorStream
+            val txt = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                val m = try { JSONObject(txt).getJSONObject("error").optString("message") } catch (e: Exception) { txt.take(200) }
+                throw Exception(
+                    when (code) {
+                        400, 401, 403 -> "AI key problem: $m"
+                        404 -> "AI model '${model()}' not found. Change the model in settings. ($m)"
+                        429 -> "AI is busy / free limit reached. Try again in a minute."
+                        else -> "AI error $code: $m"
+                    }
+                )
+            }
+            JSONObject(txt)
+        } finally {
+            con.disconnect()
+        }
+    }
+}
