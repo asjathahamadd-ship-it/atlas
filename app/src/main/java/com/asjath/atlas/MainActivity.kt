@@ -425,7 +425,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val reply = try {
                 if (prefs.getString("key", "").isNullOrBlank()) offline(text)
-                else brain.ask(text, tools) { step -> progress(stepName(step)) }
+                else quick(text) ?: brain.ask(text, tools) { step -> progress(stepName(step)) }
             } catch (e: Exception) {
                 "⚠ ${e.message ?: "Something went wrong"}"
             }
@@ -444,6 +444,33 @@ class MainActivity : AppCompatActivity() {
         "storage_report" -> "Scanning storage…"
         "share_file" -> "Preparing upload…"
         else -> tool.replace('_', ' ').replaceFirstChar { it.uppercase() } + "…"
+    }
+
+    /**
+     * Instant path: short, clear commands run directly on the phone without asking the AI.
+     * Returns null when the AI is needed.
+     */
+    private suspend fun quick(t: String): String? {
+        val s = t.lowercase(Locale.US).trim().trimEnd('.', '!', '?')
+        if (s.split(" ").size > 6) return null
+        fun has(vararg w: String) = w.any { s.contains(it) }
+        val (tool, args) = when {
+            has("battery", "status", "temperature", "how much ram") -> "device_status" to JSONObject()
+            has("torch", "flashlight", "flash light") -> "flashlight" to JSONObject().put("on", !has("off"))
+            has("backup", "back up") && has("contact") -> "backup_contacts" to JSONObject()
+            has("storage", "space") && has("scan", "check", "how much", "free") -> "storage_report" to JSONObject()
+            has("duplicate") && !has("delete", "remove") -> "find_duplicates" to JSONObject()
+            has("delete duplicate", "remove duplicate") -> "delete_duplicates" to JSONObject()
+            has("empty trash", "empty the trash") -> "empty_trash" to JSONObject()
+            has("screen time") -> "app_usage" to JSONObject()
+            Regex("^(open|launch|start) (.+)$").matches(s) ->
+                "open_app" to JSONObject().put("name", s.substringAfter(' '))
+            else -> return null
+        }
+        val r = tools.run(tool, args)
+        // if the app wasn't found etc., let the AI handle it instead
+        if (!r.optBoolean("ok", true) && tool == "open_app") return null
+        return r.optString("message")
     }
 
     /** Works without an AI key: understands a few simple commands. */

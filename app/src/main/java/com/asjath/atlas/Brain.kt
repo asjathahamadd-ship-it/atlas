@@ -98,8 +98,8 @@ class Brain(
 
     /** Keep the conversation short, always starting at a plain user message. */
     private fun trim() {
-        if (history.size <= 30) return
-        while (history.size > 20) history.removeAt(0)
+        if (history.size <= 16) return
+        while (history.size > 10) history.removeAt(0)
         while (history.isNotEmpty() && !isUserText(history[0])) history.removeAt(0)
     }
 
@@ -111,22 +111,25 @@ class Brain(
 
     private fun clean(s: String) = s.replace("**", "").replace("__", "").replace(Regex("^#+\\s*", RegexOption.MULTILINE), "").trim()
 
-    /** Retries when Google is overloaded, then falls back to a lighter model. */
+    /** On overload, switch model immediately instead of waiting. */
     private suspend fun call(decl: JSONArray): JSONObject {
         val models = listOf(model().trim(), fallback().trim()).distinct()
         var last: Exception? = null
-        for (m in models) {
-            for (attempt in 0 until 3) {
+        for (round in 0 until 2) {
+            for (m in models) {
                 try {
                     return callOnce(decl, m)
                 } catch (e: Busy) {
                     last = e
-                    delay(1500L * (attempt + 1))
                 }
             }
+            delay(1200)
         }
         throw Exception("Google's AI is very busy right now. Please try again in a minute.", last)
     }
+
+    /** Thinking makes answers slow; turn it off unless a model refuses that setting. */
+    private var thinkingOffSupported = true
 
     private class Busy(msg: String) : Exception(msg)
 
@@ -135,12 +138,14 @@ class Brain(
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
             .put("contents", JSONArray(history))
             .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decl)))
+        if (thinkingOffSupported) body.put("generationConfig", JSONObject()
+            .put("thinkingConfig", JSONObject().put("thinkingBudget", 0)))
 
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent")
         val con = url.openConnection() as HttpURLConnection
         try {
             con.requestMethod = "POST"
-            con.connectTimeout = 20_000
+            con.connectTimeout = 10_000
             con.readTimeout = 90_000
             con.doOutput = true
             con.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -150,6 +155,10 @@ class Brain(
             val stream = if (code in 200..299) con.inputStream else con.errorStream
             val txt = stream?.bufferedReader()?.use { it.readText() } ?: ""
             if (code == 429 || code >= 500) throw Busy("busy $code")
+            if (code == 400 && thinkingOffSupported && txt.contains("thinking", ignoreCase = true)) {
+                thinkingOffSupported = false
+                throw Busy("thinking setting not supported")
+            }
             if (code !in 200..299) {
                 val m = try { JSONObject(txt).getJSONObject("error").optString("message") } catch (e: Exception) { txt.take(200) }
                 throw Exception(
