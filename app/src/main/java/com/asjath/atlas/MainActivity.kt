@@ -86,8 +86,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Safe to call from any thread. */
     fun progress(text: String) = runOnUiThread {
-        progressView?.text = "⚙ $text"
-        b.subtitle.text = text.uppercase(Locale.US)
+        progressView?.text = text
+        b.subtitle.text = text
     }
 
     fun countryCode(): String = prefs.getString("cc", "971")!!.filter { it.isDigit() }.ifEmpty { "971" }
@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun listen() {
         if (busy) return
+        wake()
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PROMPT, "Atlas is listening…")
@@ -162,6 +163,7 @@ class MainActivity : AppCompatActivity() {
         b.btnMic.setOnClickListener { listen() }
         b.hud.setOnClickListener { listen() }
         b.btnSettings.setOnClickListener { showSettings() }
+        b.btnPower.setOnClickListener { shutdown() }
         b.input.setOnEditorActionListener { _, id, _ ->
             if (id == EditorInfo.IME_ACTION_SEND) { sendTyped(); true } else false
         }
@@ -171,7 +173,11 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) { refreshStats(); delay(4000) }
+                while (true) {
+                    if (b.hud.mode != HudView.Mode.STANDBY) refreshStats()
+                    checkStandby()
+                    delay(10_000)
+                }
             }
         }
 
@@ -262,49 +268,125 @@ class MainActivity : AppCompatActivity() {
     private fun refreshStats() {
         val s = try { DeviceInfo.snap(this) } catch (e: Exception) { return }
         b.hud.battery = s.batteryPct / 100f
+        b.hud.charging = s.charging
         b.hud.storage = if (s.storageTotal > 0) s.storageUsed.toFloat() / s.storageTotal else 0f
         b.hud.ram = if (s.ramTotal > 0) s.ramUsed.toFloat() / s.ramTotal else 0f
-        b.statBattery.text = "PWR  ${s.batteryPct}%${if (s.charging) " ⚡" else ""}"
-        b.statBattery.setTextColor(0xFF00E5FF.toInt())
-        b.statStorage.text = "STO  ${DeviceInfo.size(s.storageTotal - s.storageUsed)} free"
-        b.statStorage.setTextColor(0xFFFFB300.toInt())
-        b.statRam.text = "MEM  ${DeviceInfo.size(s.ramUsed)} / ${DeviceInfo.size(s.ramTotal)}"
-        b.statRam.setTextColor(0xFFB388FF.toInt())
-        b.statTemp.text = "TMP  ${s.tempC}°C"
-        b.statTemp.setTextColor(if (s.tempC >= 42f) 0xFFFF3D57.toInt() else 0xFFDDF6FF.toInt())
+        b.statBattery.text = "${s.batteryPct}%${if (s.charging) " ⚡" else ""}"
+        b.statStorage.text = "${DeviceInfo.size(s.storageTotal - s.storageUsed)} free"
+        b.statRam.text = "${(b.hud.ram * 100).toInt()}% used"
+        b.statTemp.text = String.format(Locale.US, "%.0f°C", s.tempC)
+        b.statTemp.setTextColor(if (s.tempC >= 42f) 0xFFF43F5E.toInt() else 0xFFF1F5F9.toInt())
+    }
+
+    // ------------------------------------------------------------------ standby (saves battery)
+
+    private var lastActivity = System.currentTimeMillis()
+    private val standbyAfterMs = 60_000L
+
+    private fun wake() {
+        lastActivity = System.currentTimeMillis()
+        if (b.hud.mode == HudView.Mode.STANDBY) {
+            b.hud.mode = HudView.Mode.IDLE
+            b.subtitle.text = "Online"
+            b.statusDot.alpha = 1f
+        }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        wake()
+    }
+
+    private fun checkStandby() {
+        if (!busy && b.hud.mode == HudView.Mode.IDLE &&
+            System.currentTimeMillis() - lastActivity > standbyAfterMs) {
+            b.hud.mode = HudView.Mode.STANDBY
+            b.subtitle.text = "Standby · tap to wake"
+            b.statusDot.alpha = 0.35f
+        }
+    }
+
+    // ------------------------------------------------------------------ shut down
+
+    private var shutdownAfterReply = false
+    fun requestShutdown() { shutdownAfterReply = true }
+
+    fun shutdown(say: String = "Shutting down. Goodbye.") {
+        busy = true
+        addBubble(say, Who.AI)
+        b.hud.mode = HudView.Mode.STANDBY
+        b.subtitle.text = "Shutting down…"
+        b.statusDot.alpha = 0.2f
+        val done = Runnable {
+            tts?.shutdown()
+            finishAndRemoveTask()
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+        if (ttsReady) {
+            tts?.speak(say, TextToSpeech.QUEUE_FLUSH, null, "bye")
+            b.root.postDelayed(done, 2200)
+        } else {
+            b.root.postDelayed(done, 600)
+        }
+    }
+
+    private fun isShutdownCommand(t: String): Boolean {
+        var s = t.lowercase(Locale.US).trim().trimEnd('.', '!', '?').trim()
+        for (w in listOf("please", "atlas", "hey", "ok", ",")) s = s.replace(w, " ")
+        s = s.replace(Regex("\\s+"), " ").trim()
+        return s in setOf(
+            "shut down", "shutdown", "shut yourself down", "shut down yourself", "power off", "turn off",
+            "turn yourself off", "exit", "close", "close the app", "go to sleep", "sleep",
+            "bye", "goodbye", "good bye", "bye bye", "stop"
+        )
     }
 
     // ------------------------------------------------------------------ quick actions
 
+    private class Act(val icon: String, val label: String, val run: () -> Unit)
+
     private fun buildChips() {
         val chips = listOf(
-            "⚡ Status" to { runTool("device_status") },
-            "👥 Backup contacts" to { runTool("backup_contacts") },
-            "🖼 Backup photos" to { runTool("backup_photos", JSONObject().put("days", 0)) },
-            "☁ Send to Drive" to { runTool("share_file", JSONObject().put("target", "drive")) },
-            "🗂 Organize photos" to { runTool("organize_photos", JSONObject().put("source", "camera")) },
-            "🔁 Duplicates" to { runTool("find_duplicates") },
-            "📸 Old screenshots" to { runTool("clean_screenshots", JSONObject().put("older_than_days", 30)) },
-            "💾 Storage scan" to { runTool("storage_report") },
-            "🧹 Clean junk" to { runTool("clean_junk") },
-            "🗑 Empty trash" to { runTool("empty_trash") },
-            "📊 Screen time" to { runTool("app_usage") },
-            "🔦 Torch" to { toggleTorch() },
+            Act("⚡", "Status") { runTool("device_status") },
+            Act("👥", "Backup\ncontacts") { runTool("backup_contacts") },
+            Act("🖼️", "Backup\nphotos") { runTool("backup_photos", JSONObject().put("days", 0)) },
+            Act("☁️", "Send to\nDrive") { runTool("share_file", JSONObject().put("target", "drive")) },
+            Act("🗂️", "Organize\nphotos") { runTool("organize_photos", JSONObject().put("source", "camera")) },
+            Act("🔁", "Find\nduplicates") { runTool("find_duplicates") },
+            Act("📸", "Old\nscreenshots") { runTool("clean_screenshots", JSONObject().put("older_than_days", 30)) },
+            Act("💾", "Storage\nscan") { runTool("storage_report") },
+            Act("🧹", "Clean\njunk") { runTool("clean_junk") },
+            Act("🗑️", "Empty\ntrash") { runTool("empty_trash") },
+            Act("📊", "Screen\ntime") { runTool("app_usage") },
+            Act("🔦", "Torch") { toggleTorch() },
         )
-        val pad = dp(14)
-        for ((label, action) in chips) {
-            val t = TextView(this).apply {
-                text = label
-                setTextColor(0xFFDDF6FF.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        for (c in chips) {
+            val icon = c.icon; val label = c.label; val action = c.run
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
                 background = ContextCompat.getDrawable(this@MainActivity, R.drawable.chip)
-                setPadding(pad, dp(8), pad, dp(8))
+                setPadding(dp(6), dp(12), dp(6), dp(10))
                 isClickable = true
                 setOnClickListener { if (!busy) action() }
             }
-            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            tile.addView(TextView(this).apply {
+                text = icon
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                gravity = Gravity.CENTER
+            })
+            tile.addView(TextView(this).apply {
+                text = label
+                setTextColor(0xFFCBD5E1.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1.05f)
+                setPadding(0, dp(6), 0, 0)
+            })
+            val lp = LinearLayout.LayoutParams(dp(84), dp(92))
             lp.marginStart = dp(4); lp.marginEnd = dp(4)
-            b.chips.addView(t, lp)
+            b.chips.addView(tile, lp)
         }
     }
 
@@ -335,8 +417,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun handle(text: String, voice: Boolean) {
         if (busy) return
+        wake()
         lastInputWasVoice = voice
         addBubble(text, Who.USER)
+        if (isShutdownCommand(text)) { shutdown(); return }
         setBusy(true)
         lifecycleScope.launch {
             val reply = try {
@@ -346,6 +430,7 @@ class MainActivity : AppCompatActivity() {
                 "⚠ ${e.message ?: "Something went wrong"}"
             }
             setBusy(false)
+            if (shutdownAfterReply) { shutdownAfterReply = false; shutdown(); return@launch }
             addBubble(reply, Who.AI)
             if (voice || prefs.getBoolean("speak", false)) speak(reply.removePrefix("⚠ "))
         }
@@ -385,17 +470,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun setBusy(on: Boolean) {
         busy = on
+        lastActivity = System.currentTimeMillis()
         b.hud.mode = if (on) HudView.Mode.WORKING else HudView.Mode.IDLE
+        b.statusDot.background.setTint(if (on) 0xFFF59E0B.toInt() else 0xFF34D399.toInt())
         b.btnSend.isEnabled = !on
         b.btnMic.isEnabled = !on
         b.btnSend.alpha = if (on) 0.4f else 1f
         b.btnMic.alpha = if (on) 0.4f else 1f
         if (on) {
-            progressView = addBubble("⚙ Working…", Who.SYSTEM)
+            progressView = addBubble("Working…", Who.SYSTEM)
         } else {
             progressView?.let { b.chat.removeView(it) }
             progressView = null
-            b.subtitle.text = "SYSTEMS ONLINE"
+            b.subtitle.text = "Online"
         }
     }
 
@@ -405,17 +492,17 @@ class MainActivity : AppCompatActivity() {
         val tv = TextView(this).apply {
             this.text = text
             setTextIsSelectable(who != Who.SYSTEM)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (who == Who.SYSTEM) 13f else 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (who == Who.SYSTEM) 13f else 15.5f)
             setLineSpacing(0f, 1.15f)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(16), dp(11), dp(16), dp(11))
             when (who) {
-                Who.USER -> { setTextColor(0xFFDDF6FF.toInt()); setBackgroundResource(R.drawable.bubble_user) }
-                Who.AI -> { setTextColor(0xFFDDF6FF.toInt()); setBackgroundResource(R.drawable.bubble_ai) }
-                Who.SYSTEM -> { setTextColor(0xFFFFB300.toInt()); setBackgroundResource(R.drawable.bubble_sys); typeface = android.graphics.Typeface.MONOSPACE }
+                Who.USER -> { setTextColor(0xFF04111D.toInt()); setBackgroundResource(R.drawable.bubble_user) }
+                Who.AI -> { setTextColor(0xFFF1F5F9.toInt()); setBackgroundResource(R.drawable.bubble_ai) }
+                Who.SYSTEM -> { setTextColor(0xFFFBBF24.toInt()); setBackgroundResource(R.drawable.bubble_sys) }
             }
         }
         val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        lp.topMargin = dp(8)
+        lp.topMargin = dp(10)
         lp.gravity = if (who == Who.USER) Gravity.END else Gravity.START
         if (who == Who.USER) lp.marginStart = dp(48) else lp.marginEnd = dp(36)
         b.chat.addView(tv, lp)
@@ -430,7 +517,7 @@ class MainActivity : AppCompatActivity() {
         val todo = mutableListOf<String>()
         if (prefs.getString("key", "").isNullOrBlank()) todo += "• Add your free Gemini AI key in Settings ⚙ so I can understand anything you say."
         if (!Environment.isExternalStorageManager()) todo += "• Allow storage access the first time I ask (needed for photos, backups and cleaning)."
-        if (todo.isNotEmpty()) addBubble("Setup:\n" + todo.joinToString("\n"), Who.SYSTEM)
+        if (todo.isNotEmpty()) addBubble("Setup\n" + todo.joinToString("\n"), Who.SYSTEM)
     }
 
     // ------------------------------------------------------------------ settings
@@ -448,7 +535,7 @@ class MainActivity : AppCompatActivity() {
             isSingleLine = true
         }
         fun label(t: String) = TextView(this).apply {
-            text = t; setTextColor(0xFF7FA3B5.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            text = t; setTextColor(0xFF94A3B8.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(0, dp(12), 0, 0)
         }
 
@@ -462,7 +549,7 @@ class MainActivity : AppCompatActivity() {
         }
         val getKey = TextView(this).apply {
             text = "Get a free key at aistudio.google.com → Get API key"
-            setTextColor(0xFF00E5FF.toInt())
+            setTextColor(0xFF22D3EE.toInt())
             setPadding(0, dp(6), 0, 0)
             setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
         }
@@ -475,7 +562,7 @@ class MainActivity : AppCompatActivity() {
 
         val perms = TextView(this).apply {
             text = "Permissions: storage access · usage access · default assistant"
-            setTextColor(0xFF00E5FF.toInt())
+            setTextColor(0xFF22D3EE.toInt())
             setPadding(0, dp(14), 0, dp(8))
             setOnClickListener { showPermissions() }
         }
@@ -483,13 +570,13 @@ class MainActivity : AppCompatActivity() {
 
         val clear = TextView(this).apply {
             text = "Clear chat"
-            setTextColor(0xFF00E5FF.toInt())
+            setTextColor(0xFF22D3EE.toInt())
             setPadding(0, dp(4), 0, dp(8))
         }
         box.addView(clear)
         val version = TextView(this).apply {
             text = "Atlas v1.${Updater.currentVersion(this@MainActivity)}"
-            setTextColor(0xFF7FA3B5.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(0xFF94A3B8.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setPadding(0, dp(4), 0, dp(8))
         }
         box.addView(version)

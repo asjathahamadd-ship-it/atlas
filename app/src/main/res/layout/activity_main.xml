@@ -3,7 +3,7 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg"
+    android:background="@drawable/bg_main"
     android:orientation="vertical">
 
     <!-- Top bar -->
@@ -12,9 +12,9 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="18dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="8dp">
+        android:paddingStart="22dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="16dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -26,76 +26,113 @@
                 android:id="@+id/title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:letterSpacing="0.35"
-                android:shadowColor="@color/cyan"
-                android:shadowRadius="12"
-                android:text="ATLAS"
-                android:textColor="@color/cyan"
-                android:textSize="22sp"
-                android:textStyle="bold" />
+                android:fontFamily="sans-serif-medium"
+                android:text="Atlas"
+                android:textColor="@color/text"
+                android:textSize="28sp" />
 
-            <TextView
-                android:id="@+id/subtitle"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="SYSTEMS ONLINE"
-                android:textColor="@color/text_dim"
-                android:textSize="11sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/statusDot"
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:background="@drawable/dot" />
+
+                <TextView
+                    android:id="@+id/subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="7dp"
+                    android:fontFamily="sans-serif"
+                    android:text="Online"
+                    android:textColor="@color/text_dim"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnPower"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/icon_btn"
+            android:contentDescription="Shut down Atlas"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_power" />
 
         <ImageButton
             android:id="@+id/btnSettings"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/icon_btn"
             android:contentDescription="Settings"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_settings" />
     </LinearLayout>
 
-    <!-- HUD -->
+    <!-- Dashboard card -->
     <LinearLayout
+        android:id="@+id/dash"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="16dp"
         android:background="@drawable/panel"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="10dp">
+        android:padding="16dp">
 
         <com.asjath.atlas.HudView
             android:id="@+id/hud"
-            android:layout_width="170dp"
-            android:layout_height="170dp" />
+            android:layout_width="140dp"
+            android:layout_height="140dp" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="16dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/statBattery"
-                style="@style/HudStat"
-                android:text="PWR  --" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/statStorage"
-                style="@style/HudStat"
-                android:text="STO  --" />
+                <LinearLayout style="@style/StatTile">
+                    <TextView style="@style/StatLabel" android:text="● STORAGE" android:textColor="@color/amber" />
+                    <TextView android:id="@+id/statStorage" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
 
-            <TextView
-                android:id="@+id/statRam"
-                style="@style/HudStat"
-                android:text="MEM  --" />
+                <LinearLayout style="@style/StatTile">
+                    <TextView style="@style/StatLabel" android:text="● MEMORY" android:textColor="@color/violet" />
+                    <TextView android:id="@+id/statRam" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+            </LinearLayout>
 
-            <TextView
-                android:id="@+id/statTemp"
-                style="@style/HudStat"
-                android:text="TMP  --" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout style="@style/StatTile">
+                    <TextView style="@style/StatLabel" android:text="● BATTERY" android:textColor="@color/cyan" />
+                    <TextView android:id="@+id/statBattery" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/StatTile">
+                    <TextView style="@style/StatLabel" android:text="TEMP" />
+                    <TextView android:id="@+id/statTemp" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 
@@ -103,15 +140,16 @@
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="14dp"
+        android:clipToPadding="false"
+        android:paddingHorizontal="12dp"
         android:scrollbars="none">
 
         <LinearLayout
             android:id="@+id/chips"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingHorizontal="8dp" />
+            android:orientation="horizontal" />
     </HorizontalScrollView>
 
     <!-- Conversation -->
@@ -119,17 +157,19 @@
         android:id="@+id/chatScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:paddingBottom="8dp">
+        android:fadingEdgeLength="24dp"
+        android:paddingBottom="8dp"
+        android:requiresFadingEdge="vertical">
 
         <LinearLayout
             android:id="@+id/chat"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="12dp" />
+            android:paddingHorizontal="16dp" />
     </ScrollView>
 
     <!-- Input -->
@@ -138,41 +178,58 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="10dp">
+        android:paddingHorizontal="14dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="12dp">
 
-        <EditText
-            android:id="@+id/input"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:background="@drawable/input_bg"
-            android:hint="Tell Atlas what to do…"
-            android:imeOptions="actionSend"
-            android:inputType="textCapSentences|textMultiLine"
-            android:maxLines="4"
-            android:minHeight="48dp"
-            android:paddingHorizontal="18dp"
-            android:paddingVertical="10dp"
-            android:textColor="@color/text"
-            android:textColorHint="@color/text_dim"
-            android:textSize="15sp" />
+            android:gravity="center_vertical"
+            android:minHeight="56dp"
+            android:orientation="horizontal"
+            android:paddingStart="20dp"
+            android:paddingEnd="6dp">
 
-        <ImageButton
-            android:id="@+id/btnSend"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/round_btn"
-            android:contentDescription="Send"
-            android:src="@drawable/ic_send" />
+            <EditText
+                android:id="@+id/input"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@null"
+                android:fontFamily="sans-serif"
+                android:hint="Ask Atlas anything…"
+                android:imeOptions="actionSend"
+                android:inputType="textCapSentences|textMultiLine"
+                android:maxLines="4"
+                android:paddingVertical="12dp"
+                android:textColor="@color/text"
+                android:textColorHint="@color/text_dim"
+                android:textSize="16sp" />
+
+            <ImageButton
+                android:id="@+id/btnSend"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/send_btn"
+                android:contentDescription="Send"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_send" />
+        </LinearLayout>
 
         <ImageButton
             android:id="@+id/btnMic"
             android:layout_width="56dp"
             android:layout_height="56dp"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/round_btn"
             android:contentDescription="Speak"
+            android:elevation="6dp"
+            android:padding="15dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_mic" />
     </LinearLayout>
 </LinearLayout>

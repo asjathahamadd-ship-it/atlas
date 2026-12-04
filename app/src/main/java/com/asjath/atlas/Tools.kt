@@ -138,6 +138,7 @@ class Tools(private val act: MainActivity) {
             P("title", "string", "File name / title", true), P("content", "string", "Full text", true)),
         fn("list_notes", "List notes Atlas created."),
         fn("read_note", "Read a note's text.", P("title", "string", "Note name", true)),
+        fn("shutdown_atlas", "Close Atlas completely so it uses no battery (when the user says shut down, exit, close, sleep, bye). It cannot power off the phone itself."),
     ))
 
     // ------------------------------------------------------------------ dispatcher
@@ -180,6 +181,7 @@ class Tools(private val act: MainActivity) {
             "create_note" -> createNote(a.optString("title"), a.optString("content"))
             "list_notes" -> listNotes()
             "read_note" -> readNote(a.optString("title"))
+            "shutdown_atlas" -> { act.requestShutdown(); msg("Atlas will shut down after this reply.") }
             else -> msg("I don't have a tool called $name.", ok = false)
         }
     } catch (e: Exception) {
