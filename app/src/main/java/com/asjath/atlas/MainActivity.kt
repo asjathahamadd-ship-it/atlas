@@ -139,8 +139,9 @@ class MainActivity : AppCompatActivity() {
         tools = Tools(this)
         brain = Brain(
             apiKey = { prefs.getString("key", "")!! },
-            model = { prefs.getString("model", DEFAULT_MODEL)!!.ifBlank { DEFAULT_MODEL } },
+            model = { activeModel() },
             userName = { prefs.getString("name", "")!! },
+            fallback = { prefs.getString("remote_fallback", null) ?: Brain.FALLBACK_MODEL },
         )
 
         tts = TextToSpeech(this) { status ->
@@ -175,6 +176,75 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (intent?.action == Intent.ACTION_ASSIST) b.root.post { listen() }
+
+        lifecycleScope.launch {
+            Updater.fetchConfig()?.let { c ->
+                prefs.edit()
+                    .putString("remote_model", c.optString("model").ifBlank { null })
+                    .putString("remote_fallback", c.optString("fallback").ifBlank { null })
+                    .apply()
+            }
+            checkForUpdate(silent = true)
+        }
+    }
+
+    /** The user's own model choice, otherwise the one set remotely in config.json. */
+    private fun activeModel(): String {
+        val own = prefs.getString("model", "")!!.trim()
+        if (own.isNotEmpty() && own != DEFAULT_MODEL) return own
+        return prefs.getString("remote_model", null) ?: DEFAULT_MODEL
+    }
+
+    // ------------------------------------------------------------------ self-update
+
+    private fun checkForUpdate(silent: Boolean) {
+        lifecycleScope.launch {
+            val r = try { Updater.check(this@MainActivity) } catch (e: Exception) {
+                if (!silent) Toast.makeText(this@MainActivity, "Couldn't check for updates: ${e.message}", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (r == null) {
+                if (!silent) Toast.makeText(this@MainActivity, "Atlas is up to date (v1.${Updater.currentVersion(this@MainActivity)})", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("Update available")
+                .setMessage("${r.name} is ready. Update now? It takes a few seconds and keeps your settings.")
+                .setPositiveButton("Update") { _, _ -> installUpdate(r) }
+                .setNegativeButton("Later", null)
+                .show()
+        }
+    }
+
+    private fun installUpdate(r: Updater.Release) {
+        if (!Updater.ensureInstallAllowed(this)) {
+            Toast.makeText(this, "Allow Atlas to install updates, then come back — I'll ask again.", Toast.LENGTH_LONG).show()
+            pendingUpdate = r
+            return
+        }
+        if (busy) return
+        setBusy(true)
+        lifecycleScope.launch {
+            try {
+                val apk = Updater.download(this@MainActivity, r) { pct -> progress("Downloading update… $pct%") }
+                setBusy(false)
+                Updater.install(this@MainActivity, apk)
+            } catch (e: Exception) {
+                setBusy(false)
+                addBubble("⚠ Update failed: ${e.message}", Who.AI)
+            }
+        }
+    }
+
+    private var pendingUpdate: Updater.Release? = null
+
+    override fun onResume() {
+        super.onResume()
+        val r = pendingUpdate ?: return
+        if (packageManager.canRequestPackageInstalls()) {
+            pendingUpdate = null
+            installUpdate(r)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -383,7 +453,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val key = field("Paste key here", prefs.getString("key", "")!!, secret = true)
-        val model = field(DEFAULT_MODEL, prefs.getString("model", DEFAULT_MODEL)!!)
+        val model = field("auto (recommended)", prefs.getString("model", "")!!.let { if (it == DEFAULT_MODEL) "" else it })
         val name = field("e.g. Asjath", prefs.getString("name", "")!!)
         val cc = field("971", prefs.getString("cc", "971")!!).apply { inputType = InputType.TYPE_CLASS_NUMBER }
         val speakAll = MaterialSwitch(this).apply {
@@ -398,7 +468,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         box.addView(label("Gemini AI key")); box.addView(key); box.addView(getKey)
-        box.addView(label("AI model")); box.addView(model)
+        box.addView(label("AI model (leave empty = auto)")); box.addView(model)
         box.addView(label("Your name")); box.addView(name)
         box.addView(label("Country code for phone numbers")); box.addView(cc)
         box.addView(speakAll)
@@ -411,14 +481,27 @@ class MainActivity : AppCompatActivity() {
         }
         box.addView(perms)
 
+        val clear = TextView(this).apply {
+            text = "Clear chat"
+            setTextColor(0xFF00E5FF.toInt())
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        box.addView(clear)
+        val version = TextView(this).apply {
+            text = "Atlas v1.${Updater.currentVersion(this@MainActivity)}"
+            setTextColor(0xFF7FA3B5.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        box.addView(version)
+
         val scroll = android.widget.ScrollView(this).apply { addView(box) }
-        MaterialAlertDialogBuilder(this)
+        val dlg = MaterialAlertDialogBuilder(this)
             .setTitle("Atlas settings")
             .setView(scroll)
             .setPositiveButton("Save") { _, _ ->
                 prefs.edit()
                     .putString("key", key.text.toString().trim())
-                    .putString("model", model.text.toString().trim().ifBlank { DEFAULT_MODEL })
+                    .putString("model", model.text.toString().trim())
                     .putString("name", name.text.toString().trim())
                     .putString("cc", cc.text.toString().trim())
                     .putBoolean("speak", speakAll.isChecked)
@@ -426,11 +509,12 @@ class MainActivity : AppCompatActivity() {
                 brain.reset()
                 Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             }
-            .setNeutralButton("Clear chat") { _, _ ->
-                brain.reset(); b.chat.removeAllViews(); greet()
-            }
+            .setNeutralButton("Check for updates") { _, _ -> checkForUpdate(silent = false) }
             .setNegativeButton("Close", null)
             .show()
+        clear.setOnClickListener {
+            dlg.dismiss(); brain.reset(); b.chat.removeAllViews(); greet()
+        }
     }
 
     private fun showPermissions() {

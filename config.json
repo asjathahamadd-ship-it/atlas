@@ -1,0 +1,4 @@
+{
+  "model": "gemini-flash-latest",
+  "fallback": "gemini-flash-lite-latest"
+}

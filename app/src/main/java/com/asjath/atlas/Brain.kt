@@ -20,6 +20,7 @@ class Brain(
     private val apiKey: () -> String,
     private val model: () -> String,
     private val userName: () -> String,
+    private val fallback: () -> String = { FALLBACK_MODEL },
 ) {
     private val history = mutableListOf<JSONObject>()
 
@@ -112,7 +113,7 @@ class Brain(
 
     /** Retries when Google is overloaded, then falls back to a lighter model. */
     private suspend fun call(decl: JSONArray): JSONObject {
-        val models = listOf(model().trim(), FALLBACK_MODEL).distinct()
+        val models = listOf(model().trim(), fallback().trim()).distinct()
         var last: Exception? = null
         for (m in models) {
             for (attempt in 0 until 3) {
