@@ -1,6 +1,7 @@
 package com.asjath.atlas
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -109,13 +110,32 @@ class Brain(
 
     private fun clean(s: String) = s.replace("**", "").replace("__", "").replace(Regex("^#+\\s*", RegexOption.MULTILINE), "").trim()
 
-    private suspend fun call(decl: JSONArray): JSONObject = withContext(Dispatchers.IO) {
+    /** Retries when Google is overloaded, then falls back to a lighter model. */
+    private suspend fun call(decl: JSONArray): JSONObject {
+        val models = listOf(model().trim(), FALLBACK_MODEL).distinct()
+        var last: Exception? = null
+        for (m in models) {
+            for (attempt in 0 until 3) {
+                try {
+                    return callOnce(decl, m)
+                } catch (e: Busy) {
+                    last = e
+                    delay(1500L * (attempt + 1))
+                }
+            }
+        }
+        throw Exception("Google's AI is very busy right now. Please try again in a minute.", last)
+    }
+
+    private class Busy(msg: String) : Exception(msg)
+
+    private suspend fun callOnce(decl: JSONArray, modelName: String): JSONObject = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
             .put("contents", JSONArray(history))
             .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decl)))
 
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${model().trim()}:generateContent")
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent")
         val con = url.openConnection() as HttpURLConnection
         try {
             con.requestMethod = "POST"
@@ -128,13 +148,13 @@ class Brain(
             val code = con.responseCode
             val stream = if (code in 200..299) con.inputStream else con.errorStream
             val txt = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code == 429 || code >= 500) throw Busy("busy $code")
             if (code !in 200..299) {
                 val m = try { JSONObject(txt).getJSONObject("error").optString("message") } catch (e: Exception) { txt.take(200) }
                 throw Exception(
                     when (code) {
                         400, 401, 403 -> "AI key problem: $m"
                         404 -> "AI model '${model()}' not found. Change the model in settings. ($m)"
-                        429 -> "AI is busy / free limit reached. Try again in a minute."
                         else -> "AI error $code: $m"
                     }
                 )
@@ -143,5 +163,9 @@ class Brain(
         } finally {
             con.disconnect()
         }
+    }
+
+    companion object {
+        const val FALLBACK_MODEL = "gemini-flash-lite-latest"
     }
 }
